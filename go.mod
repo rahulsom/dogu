@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/log v1.0.0
 	github.com/klauspost/compress v1.20.5
-	github.com/ulikunitz/xz v0.5.17
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/sys v0.50.0
 )
 
