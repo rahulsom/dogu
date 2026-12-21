@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/log"
@@ -20,12 +23,75 @@ import (
 	"time"
 )
 
+// InterruptedError reports a signal received during provisioning and any
+// accompanying non-cancellation provisioning errors.
+type InterruptedError struct {
+	Signal os.Signal
+	Err    error
+}
+
+// Error describes the signal and any accompanying provisioning errors.
+func (e *InterruptedError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("tool provisioning interrupted by %s: %v", e.Signal, e.Err)
+	}
+	return fmt.Sprintf("tool provisioning interrupted by %s", e.Signal)
+}
+
+// Unwrap returns any accompanying provisioning errors.
+func (e *InterruptedError) Unwrap() error { return e.Err }
+
+// ExitCode returns 128 plus the signal number, or 130 for an unknown signal.
+func (e *InterruptedError) ExitCode() int {
+	if sig, ok := e.Signal.(syscall.Signal); ok && sig > 0 {
+		return 128 + int(sig)
+	}
+	return 130
+}
+
 //go:embed toolbox.txt
 var toolboxArt string
 
 type ecosystemHelp struct {
 	name  string
 	tools string
+}
+
+func isCancellationOnlyError(err error) bool {
+	if err == nil {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !isCancellationOnlyError(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		if cause := wrapped.Unwrap(); cause != nil {
+			return isCancellationOnlyError(cause)
+		}
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return false
+}
+
+func watchedProvisioningSignals() []os.Signal {
+	var watched []os.Signal
+	for _, sig := range provisioningSignals() {
+		if !signal.Ignored(sig) {
+			watched = append(watched, sig)
+		}
+	}
+	return watched
 }
 
 // PrintUsage prints usage instructions including the list of supported tools grouped by ecosystem.
@@ -93,6 +159,7 @@ func PrintUsage(out *os.File) {
 		{"JavaScript", "node, npm, pnpm, yarn, bun"},
 		{"Python", "python, uv"},
 		{"Other languages", "go, rust, ghc, r, julia, elm, ruby, lua"},
+		{"Formal methods", "tla, tlaps, allium, alloy"},
 		{"Diagramming tools", "asciitosvg, barby, rqrcode, bytefield-svg, d2, dbml-renderer\n                    ditaa, erd, gnuplot, graphviz, lilypond, mermaid-cli\n                    penrose, plantuml, jsyntrax, vega-lite, vega"},
 	} {
 		sb.WriteString(fmt.Sprintf("  %-18s%s\n", ecosystem.name, ecosystem.tools))
@@ -222,7 +289,28 @@ func RunWithConfig(args []string, cfg *config.Config) error {
 		RewriteRules:      cfg.Rewrite,
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	watched := watchedProvisioningSignals()
+	if len(watched) > 0 {
+		signal.Notify(signals, watched...)
+	}
+	done := make(chan struct{})
+	watcherDone := make(chan struct{})
+	var receivedSignal os.Signal
+	var signalMu sync.Mutex
+	go func() {
+		defer close(watcherDone)
+		select {
+		case sig := <-signals:
+			signal.Stop(signals)
+			signalMu.Lock()
+			receivedSignal = sig
+			signalMu.Unlock()
+			cancel()
+		case <-done:
+		}
+	}()
 
 	results := make([]*tools.InstallResult, len(specs))
 	errs := make([]error, len(specs))
@@ -250,6 +338,38 @@ func RunWithConfig(args []string, cfg *config.Config) error {
 		}(i, spec)
 	}
 	wg.Wait()
+
+	ctxErr := ctx.Err()
+	close(done)
+	signal.Stop(signals)
+	cancel()
+	<-watcherDone
+	var sig os.Signal
+	signalMu.Lock()
+	sig = receivedSignal
+	signalMu.Unlock()
+	if sig == nil {
+		select {
+		case sig = <-signals:
+		default:
+		}
+	}
+	select {
+	case <-signals:
+	default:
+	}
+	if sig != nil {
+		var failures []error
+		for _, err := range errs {
+			if err != nil && !isCancellationOnlyError(err) {
+				failures = append(failures, err)
+			}
+		}
+		return &InterruptedError{Signal: sig, Err: errors.Join(failures...)}
+	}
+	if ctxErr != nil {
+		return fmt.Errorf("tool provisioning interrupted: %w", ctxErr)
+	}
 
 	for _, err := range errs {
 		if err != nil {

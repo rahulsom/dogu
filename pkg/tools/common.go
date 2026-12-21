@@ -27,6 +27,9 @@ func resolveBaseURL(defaultURL, mirrorBaseURL string) string {
 }
 
 func checkExistingCandidate(ctx context.Context, doguHome string, toolName string, versionSpec string, opts InstallOptions, postExisting func(*InstallResult) error) (*InstallResult, bool, error) {
+	if err := recoverRefreshTransactions(ctx, doguHome, toolName, versionSpec, opts.IncludePrerelease); err != nil {
+		return nil, false, err
+	}
 	if !opts.Force {
 		if existingDir, unlock, ok, err := lockExistingCandidate(ctx, doguHome, toolName, versionSpec, opts.IncludePrerelease); err != nil {
 			return nil, false, err
@@ -79,10 +82,12 @@ type ArchiveInstallConfig struct {
 	ExtraHomeEnv     []string
 	ExtraEnv         map[string]string
 	FindDirs         func(installDir string) (homeDir string, binDirs []string)
+	ValidateArchive  func(context.Context, string) error
+	RefreshCache     bool
 	PostInstall      func(result *InstallResult) error
 }
 
-func installArchiveTool(ctx context.Context, cfg ArchiveInstallConfig) (*InstallResult, error) {
+func installArchiveTool(ctx context.Context, cfg ArchiveInstallConfig) (res *InstallResult, err error) {
 	dirName := cfg.CandidateDirName
 	if dirName == "" {
 		dirName = cfg.NormalizedVer
@@ -94,6 +99,9 @@ func installArchiveTool(ctx context.Context, cfg ArchiveInstallConfig) (*Install
 		return nil, err
 	}
 	defer unlock()
+	if err := recoverRefreshTransaction(cfg.DoguHome, cfg.ToolName, dirName); err != nil {
+		return nil, err
+	}
 	if !cfg.Opts.Force && candidateComplete(installDir) {
 		return archiveInstallResult(cfg, dirName, installDir), nil
 	}
@@ -109,22 +117,41 @@ func installArchiveTool(ctx context.Context, cfg ArchiveInstallConfig) (*Install
 		return nil, err
 	}
 
-	if err := downloader.DownloadAndExtract(ctx, cfg.DownloadURL, cacheFile, stage, downloader.WithRewriteRule(cfg.Opts.RewriteRules)); err != nil {
-		if cleanupErr := os.Remove(cacheFile); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
-			err = errors.Join(err, fmt.Errorf("remove failed archive cache: %w", cleanupErr))
+	sourceCache, commitCache, cleanupCache, err := prepareRefreshCache(cacheFile, cfg.RefreshCache)
+	if err != nil {
+		return nil, err
+	}
+	preserveCache := false
+	defer func() {
+		if !preserveCache {
+			err = errors.Join(err, cleanupCache())
+		}
+	}()
+	if err := downloader.DownloadAndExtract(ctx, cfg.DownloadURL, sourceCache, stage, downloader.WithRewriteRule(cfg.Opts.RewriteRules), downloader.WithArchiveValidator(cfg.ValidateArchive)); err != nil {
+		if !cfg.RefreshCache && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			if cleanupErr := os.Remove(cacheFile); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+				err = errors.Join(err, fmt.Errorf("remove failed archive cache: %w", cleanupErr))
+			}
 		}
 		return nil, fmt.Errorf("failed to download %s: %w", cfg.ToolName, err)
 	}
 
-	res := archiveInstallResult(cfg, dirName, stage)
+	res = archiveInstallResult(cfg, dirName, stage)
 
 	if cfg.PostInstall != nil {
 		if err := cfg.PostInstall(res); err != nil {
 			return nil, err
 		}
 	}
-
-	if err := publishCandidate(stage, installDir); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cfg.RefreshCache {
+		preserveCache, err = publishRefreshedCandidate(cfg.DoguHome, cfg.ToolName, dirName, stage, installDir, sourceCache, commitCache)
+	} else {
+		err = publishCandidate(stage, installDir)
+	}
+	if err != nil {
 		return nil, err
 	}
 	relocateInstallResult(res, stage, installDir)
@@ -165,9 +192,10 @@ type BinaryInstallConfig struct {
 	ExtraHomeEnv     []string
 	ExtraEnv         map[string]string
 	PostInstall      func(result *InstallResult) error
+	RefreshCache     bool
 }
 
-func installBinaryTool(ctx context.Context, cfg BinaryInstallConfig) (*InstallResult, error) {
+func installBinaryTool(ctx context.Context, cfg BinaryInstallConfig) (res *InstallResult, err error) {
 	dirName := cfg.CandidateDirName
 	if dirName == "" {
 		dirName = cfg.NormalizedVer
@@ -179,6 +207,9 @@ func installBinaryTool(ctx context.Context, cfg BinaryInstallConfig) (*InstallRe
 		return nil, err
 	}
 	defer unlock()
+	if err := recoverRefreshTransaction(cfg.DoguHome, cfg.ToolName, dirName); err != nil {
+		return nil, err
+	}
 	if !cfg.Opts.Force && candidateComplete(installDir) {
 		return binaryInstallResult(cfg, dirName, installDir), nil
 	}
@@ -194,11 +225,21 @@ func installBinaryTool(ctx context.Context, cfg BinaryInstallConfig) (*InstallRe
 		return nil, err
 	}
 
-	if err := downloader.SaveSingleBinary(ctx, cfg.DownloadURL, cacheFile, stage, cfg.TargetBin, downloader.WithRewriteRule(cfg.Opts.RewriteRules)); err != nil {
+	sourceCache, commitCache, cleanupCache, err := prepareRefreshCache(cacheFile, cfg.RefreshCache)
+	if err != nil {
+		return nil, err
+	}
+	preserveCache := false
+	defer func() {
+		if !preserveCache {
+			err = errors.Join(err, cleanupCache())
+		}
+	}()
+	if err := downloader.SaveSingleBinary(ctx, cfg.DownloadURL, sourceCache, stage, cfg.TargetBin, downloader.WithRewriteRule(cfg.Opts.RewriteRules)); err != nil {
 		return nil, fmt.Errorf("failed to download %s: %w", cfg.ToolName, err)
 	}
 
-	res := binaryInstallResult(cfg, dirName, stage)
+	res = binaryInstallResult(cfg, dirName, stage)
 
 	if cfg.PostInstall != nil {
 		if err := cfg.PostInstall(res); err != nil {
@@ -206,11 +247,47 @@ func installBinaryTool(ctx context.Context, cfg BinaryInstallConfig) (*InstallRe
 		}
 	}
 
-	if err := publishCandidate(stage, installDir); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cfg.RefreshCache {
+		preserveCache, err = publishRefreshedCandidate(cfg.DoguHome, cfg.ToolName, dirName, stage, installDir, sourceCache, commitCache)
+	} else {
+		err = publishCandidate(stage, installDir)
+	}
+	if err != nil {
 		return nil, err
 	}
 	relocateInstallResult(res, stage, installDir)
 	return res, nil
+}
+
+func prepareRefreshCache(cacheFile string, refresh bool) (string, func() error, func() error, error) {
+	noOp := func() error { return nil }
+	if !refresh {
+		return cacheFile, noOp, noOp, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(cacheFile), 0755); err != nil {
+		return "", nil, nil, err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(cacheFile), ".dogu-refresh-")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	staged := filepath.Join(dir, filepath.Base(cacheFile))
+	commit := func() error {
+		if err := os.Rename(staged, cacheFile); err != nil {
+			return fmt.Errorf("publish refreshed cache: %w", err)
+		}
+		return nil
+	}
+	cleanup := func() error {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove refreshed cache staging directory: %w", err)
+		}
+		return nil
+	}
+	return staged, commit, cleanup, nil
 }
 
 func binaryInstallResult(cfg BinaryInstallConfig, dirName, installDir string) *InstallResult {
@@ -293,10 +370,14 @@ func publishCandidate(stage, dest string) error {
 }
 
 func completeCandidate(dir string) error {
-	if err := os.WriteFile(filepath.Join(dir, ".dogu-complete"), nil, 0644); err != nil {
+	if err := prepareCandidateCompletion(dir); err != nil {
 		return err
 	}
 	return os.Remove(filepath.Join(dir, ".dogu-incomplete"))
+}
+
+func prepareCandidateCompletion(dir string) error {
+	return os.WriteFile(filepath.Join(dir, ".dogu-complete"), nil, 0644)
 }
 
 func candidateComplete(dir string) bool {
@@ -352,14 +433,19 @@ func findExistingCandidate(doguHome string, toolName string, versionSpec string,
 		version, _ = parseJavaSpec(versionSpec)
 	}
 	if versionSpec != "" && (hasBuildMetadata || !partialVersionRegex.MatchString(version) || IsRC(versionSpec)) {
-		exactDir := filepath.Join(candidatesDir, versionSpec)
+		exactVersion := versionSpec
+		if _, isFormal := formalDefinition(toolName); isFormal {
+			exactVersion = strings.TrimPrefix(versionSpec, "v")
+		}
+		exactDir := filepath.Join(candidatesDir, exactVersion)
 		if fi, err := os.Stat(exactDir); err == nil && fi.IsDir() {
 			if candidateComplete(exactDir) {
 				return exactDir, true
 			}
 		}
 	}
-	if hasBuildMetadata && toolName != "java" {
+	_, isFormal := formalDefinition(toolName)
+	if (isFormal && formalExactVersionRegex.MatchString(versionSpec)) || (hasBuildMetadata && toolName != "java") {
 		return "", false
 	}
 

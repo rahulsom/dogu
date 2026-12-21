@@ -30,6 +30,8 @@ func TestJavaCandidateDistribution(t *testing.T) {
 		{"17-zulu", "17.0.1-zulu", false},
 		{"17-tem", "17.0.3-tem", false},
 		{"17-temurin", "17.0.3-tem", false},
+		{"17.0.2-tem", "17.0.2-temurin", false},
+		{"17.0.2-temurin", "17.0.2-temurin", false},
 		{"26-ea", "26-ea-temurin", false},
 		{"26-temurin", "26-ea-temurin", true},
 		{"", "21.0.1-microsoft", false},

@@ -1,0 +1,43 @@
+== Formal Methods
+
+These providers accept version prefixes and support `list-versions`, mirrors,
+URL rewrite rules, and offline reuse like other dogu tools.
+When release discovery is unavailable or does not list a tag, TLA+, Allium,
+and Alloy can try an exact release tag (such as `v1.8.0`) from a working
+download mirror. Version prefixes still require discovery. Build metadata is
+preserved when selecting and caching that release.
+For these providers, `--force` fetches a fresh artifact and retains the
+previous cache if validation or setup fails.
+
+* https://github.com/tlaplus/tlaplus[TLA+] (`--tla`): installs the official
+  `tla2tools.jar` and provides `tlc` and `sany` launchers. Requires Java 11 or
+  newer at runtime. Linux and macOS only; its installation path cannot contain
+  a colon because Java uses colons to separate classpath entries. Upstream
+  releases, including numbered versions and `rolling`, may change in place;
+  dogu reuses cached downloads unless `--force` is specified.
+* https://github.com/tlaplus/tlapm[TLAPS] (`--tlaps`): provides `tlapm`.
+  The stable 1.5.0 installer supports Linux x86-64 and compiles Isabelle
+  theories during setup. Its install path must not contain spaces or shell
+  special characters. If a forced reinstall is interrupted, a later TLAPS
+  invocation restores the previous candidate and cache or completes the new
+  pair once the installer exits.
+  The upstream 1.6.0-pre
+  rolling release supports Linux
+  x86-64/ARM64 and macOS ARM64; select it explicitly or use `--prerelease`.
+  Its bundled Linux Z3 requires glibc 2.38 and GLIBCXX 3.4.32; macOS requires
+  Rosetta for the bundled Intel Z3. The rolling release may change without a
+  version change, and dogu reuses cached downloads unless `--force` is specified.
+* https://github.com/juxt/allium-tools[Allium] (`--allium`): installs the
+  command-line tool on Linux and macOS x86-64/ARM64 and Windows x86-64.
+  The separately distributed language server is not included.
+* https://alloytools.org/[Alloy] (`--alloy`): installs the official
+  distribution jar and an `alloy` launcher. Requires Java 17 or newer at
+  runtime. Linux and macOS only.
+
+include::../../build/docs-examples/tla.adoc[]
+
+include::../../build/docs-examples/tlaps.adoc[]
+
+include::../../build/docs-examples/allium.adoc[]
+
+include::../../build/docs-examples/alloy.adoc[]

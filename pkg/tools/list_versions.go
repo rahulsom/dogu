@@ -41,6 +41,9 @@ func ListVersions(ctx context.Context, name, mirror string) ([]string, error) {
 }
 
 func listVersions(ctx context.Context, name, mirror string) ([]string, error) {
+	if d, ok := formalDefinition(name); ok {
+		return d.versions(ctx)
+	}
 	if d, ok := diagramDefinition(name); ok {
 		return d.versions(ctx, mirror)
 	}
@@ -50,6 +53,12 @@ func listVersions(ctx context.Context, name, mirror string) ([]string, error) {
 		}
 	}
 	switch name {
+	case "tlaps":
+		releases, err := tlapsReleases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return tlapsVersions(releases), nil
 	case "scala":
 		return listScalaVersions(ctx)
 	case "ruby", "lua":

@@ -399,9 +399,9 @@ func installConfiguredLanguage(ctx context.Context, name, spec, home, mirror str
 	run := func(command string, args ...string) error {
 		cmd := exec.CommandContext(ctx, command, args...)
 		cmd.Dir = source
-		output, e := cmd.CombinedOutput()
+		_, e := runToolCommand(ctx, cmd)
 		if e != nil {
-			return fmt.Errorf("%s setup (%s): %w\n%s", name, command, e, output)
+			return fmt.Errorf("%s setup (%s): %w", name, command, e)
 		}
 		return nil
 	}

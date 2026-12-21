@@ -30,6 +30,14 @@ func TestAllToolsReuseMajorAndLatest(t *testing.T) {
 			if runtime.GOOS == "windows" && (name == "clojure" || name == "rust" || name == "ghc" || name == "r" || name == "ruby" || name == "lua") {
 				t.Skip("Unix-only provider")
 			}
+			if runtime.GOOS == "windows" && (name == "tla" || name == "alloy") {
+				t.Skip("POSIX launchers")
+			}
+			if name == "allium" {
+				if _, err := alliumAsset(runtime.GOOS, runtime.GOARCH); err != nil {
+					t.Skip(err)
+				}
+			}
 			home := t.TempDir()
 			for _, version := range []string{"1", "1.2.3", "1.10.0", "2.0.0", "3.0.0-rc1"} {
 				dir := filepath.Join(home, "candidates", name, version)

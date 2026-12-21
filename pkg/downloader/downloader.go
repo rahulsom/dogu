@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -299,12 +300,11 @@ func (pm *progressManager) startTask(downloadURL string, redirectURL string, tot
 		pm.tasks = append(pm.tasks, task)
 		if pm.teaProg == nil {
 			m := newProgressModel()
-			pm.teaProg = tea.NewProgram(m, tea.WithOutput(os.Stderr), tea.WithoutSignalHandler())
-			go func() {
-				pm.teaProg.Run()
-			}()
+			pm.teaProg = tea.NewProgram(m, tea.WithOutput(os.Stderr), tea.WithoutSignalHandler(), tea.WithInput(nil))
+			go pm.teaProg.Run()
 		}
-		pm.teaProg.Send(taskStartMsg{task: task})
+		snapshot := *task
+		pm.teaProg.Send(taskStartMsg{task: &snapshot})
 	}
 
 	return task
@@ -449,8 +449,28 @@ type RewriteRule interface {
 	RewriteURL(url string) string
 }
 
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
 type options struct {
-	rewriteRules RewriteRule
+	rewriteRules    RewriteRule
+	validateArchive func(context.Context, string) error
+}
+
+// WithArchiveValidator validates a downloaded archive before it is extracted.
+func WithArchiveValidator(validate func(context.Context, string) error) DownloadOption {
+	return func(o *options) {
+		o.validateArchive = validate
+	}
 }
 
 // DownloadOption modifies download behavior.
@@ -559,16 +579,21 @@ func downloadFile(ctx context.Context, downloadURL string, cacheFile string, opt
 		task:   task,
 	}
 
-	_, err = io.Copy(out, pr)
-	out.Close()
+	_, copyErr := io.Copy(out, pr)
+	err = errors.Join(copyErr, out.Close(), ctx.Err())
 	if err != nil {
-		os.Remove(tmpCache)
+		if cleanupErr := os.Remove(tmpCache); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+			err = errors.Join(err, fmt.Errorf("remove incomplete download: %w", cleanupErr))
+		}
 		globalPM.finishTask(task)
 		return fmt.Errorf("failed to write download stream: %w", err)
 	}
 
 	if err := os.Rename(tmpCache, cacheFile); err != nil {
 		globalPM.finishTask(task)
+		if cleanupErr := os.Remove(tmpCache); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+			err = errors.Join(err, fmt.Errorf("remove incomplete download: %w", cleanupErr))
+		}
 		return fmt.Errorf("failed to save cache file: %w", err)
 	}
 
@@ -578,7 +603,10 @@ func downloadFile(ctx context.Context, downloadURL string, cacheFile string, opt
 }
 
 // DownloadAndExtract downloads archive from downloadURL (or checks cache) and extracts it into targetDir.
-func DownloadAndExtract(ctx context.Context, downloadURL string, cacheFile string, targetDir string, opts ...DownloadOption) error {
+func DownloadAndExtract(ctx context.Context, downloadURL string, cacheFile string, targetDir string, opts ...DownloadOption) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// If targetDir already exists and is non-empty, assume already installed
 	if entries, err := os.ReadDir(targetDir); err == nil && len(entries) > 0 {
 		return nil
@@ -588,17 +616,44 @@ func DownloadAndExtract(ctx context.Context, downloadURL string, cacheFile strin
 		return fmt.Errorf("failed to create cache dir: %w", err)
 	}
 
-	// Download to cacheFile if not present
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	// Download to cacheFile if not present.
 	if _, err := os.Stat(cacheFile); os.IsNotExist(err) {
 		if err := downloadFile(ctx, downloadURL, cacheFile, opts...); err != nil {
 			return err
 		}
+	}
+	if o.validateArchive != nil {
+		if err := o.validateArchive(ctx, cacheFile); err != nil {
+			return fmt.Errorf("invalid archive: %w", err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	// Extract cacheFile to targetDir
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return fmt.Errorf("failed to create target dir: %w", err)
 	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		entries, readErr := os.ReadDir(targetDir)
+		if readErr != nil {
+			err = errors.Join(err, fmt.Errorf("read failed extraction directory: %w", readErr))
+			return
+		}
+		for _, entry := range entries {
+			if cleanupErr := os.RemoveAll(filepath.Join(targetDir, entry.Name())); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("clean failed extraction: %w", cleanupErr))
+			}
+		}
+	}()
 
 	lowerURL := strings.ToLower(downloadURL)
 	lowerCache := strings.ToLower(cacheFile)
@@ -606,18 +661,21 @@ func DownloadAndExtract(ctx context.Context, downloadURL string, cacheFile strin
 	log.Debug("Extracting archive", "cacheFile", cacheFile, "targetDir", targetDir)
 
 	if strings.HasSuffix(lowerCache, ".zip") || strings.HasSuffix(lowerURL, ".zip") {
-		return ExtractZip(cacheFile, targetDir)
+		return extractZip(ctx, cacheFile, targetDir)
 	} else if strings.HasSuffix(lowerCache, ".tar.gz") || strings.HasSuffix(lowerCache, ".tgz") || strings.HasSuffix(lowerURL, ".tar.gz") || strings.HasSuffix(lowerURL, ".tgz") {
-		return ExtractTarGz(cacheFile, targetDir)
+		return extractTarGz(ctx, cacheFile, targetDir)
 	} else if strings.HasSuffix(lowerCache, ".tar.xz") || strings.HasSuffix(lowerURL, ".tar.xz") {
-		return ExtractTarXz(cacheFile, targetDir)
+		return extractTarXz(ctx, cacheFile, targetDir)
 	} else {
-		return ExtractTarGz(cacheFile, targetDir)
+		return extractTarGz(ctx, cacheFile, targetDir)
 	}
 }
 
 // SaveSingleBinary saves a single binary file to targetDir/binName
-func SaveSingleBinary(ctx context.Context, downloadURL string, cacheFile string, targetDir string, binName string, opts ...DownloadOption) error {
+func SaveSingleBinary(ctx context.Context, downloadURL string, cacheFile string, targetDir string, binName string, opts ...DownloadOption) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	destPath := filepath.Join(targetDir, binName)
 	if _, err := os.Stat(destPath); err == nil {
 		return nil
@@ -643,33 +701,47 @@ func SaveSingleBinary(ctx context.Context, downloadURL string, cacheFile string,
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	tempDir, err := os.MkdirTemp(targetDir, ".dogu-binary-*")
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() {
+		if cleanupErr := os.RemoveAll(tempDir); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove temporary binary: %w", cleanupErr))
+		}
+	}()
+	out, err := os.OpenFile(filepath.Join(tempDir, "binary"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	if err != nil {
+		return err
+	}
 
+	var reader io.Reader = &contextReader{ctx: ctx, reader: in}
 	if strings.HasSuffix(strings.ToLower(cacheFile), ".zst") || strings.HasSuffix(strings.ToLower(downloadURL), ".zst") {
-		zr, err := zstd.NewReader(in)
+		zr, err := zstd.NewReader(reader)
 		if err != nil {
+			out.Close()
 			return err
 		}
 		defer zr.Close()
-		_, err = io.Copy(out, zr)
-		return err
-	}
-
-	if strings.HasSuffix(strings.ToLower(cacheFile), ".gz") && !strings.HasSuffix(strings.ToLower(cacheFile), ".tar.gz") {
-		zr, err := gzip.NewReader(in)
+		reader = &contextReader{ctx: ctx, reader: zr}
+	} else if strings.HasSuffix(strings.ToLower(cacheFile), ".gz") && !strings.HasSuffix(strings.ToLower(cacheFile), ".tar.gz") {
+		zr, err := gzip.NewReader(reader)
 		if err != nil {
+			out.Close()
 			return err
 		}
 		defer zr.Close()
-		_, err = io.Copy(out, zr)
+		reader = &contextReader{ctx: ctx, reader: zr}
+	}
+	_, copyErr := io.Copy(out, reader)
+	closeErr := out.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
-	return err
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), destPath)
 }
 
 func sanitizeExtractPath(dest string, filePath string) (string, error) {
@@ -684,40 +756,63 @@ func sanitizeExtractPath(dest string, filePath string) (string, error) {
 }
 
 func ExtractTarGz(archive string, dest string) error {
+	return extractTarGz(context.Background(), archive, dest)
+}
+
+func extractTarGz(ctx context.Context, archive string, dest string) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	gzr, err := gzip.NewReader(f)
+	gzr, err := gzip.NewReader(&contextReader{ctx: ctx, reader: f})
 	if err != nil {
 		return err
 	}
 	defer gzr.Close()
 
-	return extractTar(gzr, dest)
+	return extractTarContext(ctx, gzr, dest)
 }
 
 func ExtractTarXz(archive string, dest string) error {
+	return extractTarXz(context.Background(), archive, dest)
+}
+
+func extractTarXz(ctx context.Context, archive string, dest string) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	xzr, err := xz.NewReader(f)
+	xzr, err := xz.NewReader(&contextReader{ctx: ctx, reader: f})
 	if err != nil {
 		return err
 	}
 
-	return extractTar(xzr, dest)
+	return extractTarContext(ctx, xzr, dest)
 }
 
 func extractTar(r io.Reader, dest string) error {
-	tr := tar.NewReader(r)
+	return extractTarContext(context.Background(), r, dest)
+}
+
+func extractTarContext(ctx context.Context, r io.Reader, dest string) error {
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	tr := tar.NewReader(&contextReader{ctx: ctx, reader: r})
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		header, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -730,17 +825,28 @@ func extractTar(r io.Reader, dest string) error {
 		if err != nil {
 			return err
 		}
+		name, err := filepath.Rel(dest, target)
+		if err != nil {
+			return err
+		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0755); err != nil {
+			if err := root.MkdirAll(name, 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
 				return err
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode())
+			info, err := root.Lstat(name)
+			if err == nil && !info.Mode().IsRegular() {
+				return fmt.Errorf("archive entry is not a regular file: %s", header.Name)
+			}
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			out, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode().Perm())
 			if err != nil {
 				return err
 			}
@@ -754,38 +860,35 @@ func extractTar(r io.Reader, dest string) error {
 			// Source distributions rely on modification times to avoid
 			// rebuilding generated files with bootstrap tools.
 			if !header.ModTime.IsZero() {
-				if err := os.Chtimes(target, header.ModTime, header.ModTime); err != nil {
+				if err := root.Chtimes(name, header.ModTime, header.ModTime); err != nil {
 					return err
 				}
 			}
 		case tar.TypeLink:
 			// Hard-link names are relative to the archive root, not the link's
 			// directory. Root confines both paths, including symlinked parents.
-			root, err := os.OpenRoot(dest)
-			if err != nil {
-				return err
-			}
 			info, err := root.Lstat(header.Linkname)
 			if err == nil && !info.Mode().IsRegular() {
 				err = fmt.Errorf("hard link source is not a regular file: %s", header.Linkname)
 			}
 			if err == nil {
-				err = root.MkdirAll(filepath.Dir(header.Name), 0755)
+				err = root.MkdirAll(filepath.Dir(name), 0755)
 			}
 			if err == nil {
-				err = root.Link(header.Linkname, header.Name)
+				err = root.Link(header.Linkname, name)
 			}
-			root.Close()
 			if err != nil {
 				return fmt.Errorf("extract hard link %s: %w", header.Name, err)
 			}
 		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
 				return err
 			}
-			os.Remove(target)
-			if err := os.Symlink(header.Linkname, target); err != nil {
-				// Ignore symlink errors
+			if err := root.Remove(name); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			if err := root.Symlink(header.Linkname, name); err != nil {
+				return fmt.Errorf("extract symlink %s: %w", header.Name, err)
 			}
 		}
 	}
@@ -793,24 +896,48 @@ func extractTar(r io.Reader, dest string) error {
 }
 
 func ExtractZip(archive string, dest string) error {
+	return extractZip(context.Background(), archive, dest)
+}
+
+func extractZip(ctx context.Context, archive string, dest string) error {
 	r, err := zip.OpenReader(archive)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
 
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, f := range r.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		target, err := sanitizeExtractPath(dest, f.Name)
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(dest, target)
 		if err != nil {
 			return err
 		}
 
 		if f.FileInfo().IsDir() {
-			os.MkdirAll(target, 0755)
+			if err := root.MkdirAll(name, 0755); err != nil {
+				return err
+			}
 			continue
 		}
+		if f.Mode()&os.ModeSymlink != 0 || !f.Mode().IsRegular() {
+			return fmt.Errorf("archive contains unsafe entry: %s", f.Name)
+		}
 
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
 			return err
 		}
 
@@ -819,13 +946,22 @@ func ExtractZip(archive string, dest string) error {
 			return err
 		}
 
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, f.Mode())
+		info, err := root.Lstat(name)
+		if err == nil && !info.Mode().IsRegular() {
+			rc.Close()
+			return fmt.Errorf("archive entry is not a regular file: %s", f.Name)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			rc.Close()
+			return err
+		}
+		out, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_TRUNC, f.Mode().Perm())
 		if err != nil {
 			rc.Close()
 			return err
 		}
 
-		_, err = io.Copy(out, rc)
+		_, err = io.Copy(out, &contextReader{ctx: ctx, reader: rc})
 		out.Close()
 		rc.Close()
 		if err != nil {

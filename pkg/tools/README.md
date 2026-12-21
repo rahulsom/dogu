@@ -30,7 +30,8 @@ They extract or copy into a temporary directory before replacing the candidate.
 Setup runs with an incomplete marker; only successful setup clears it and writes
 a completion marker. Candidate searches reject marked incomplete installations,
 while unmarked legacy installations remain reusable. Failed extraction removes
-its cached archive so the next attempt can download it again. Forced installs
+its cached archive so the next attempt can download it again, except when
+extraction is canceled. Forced installs
 replace candidate contents even when the resolved version is unchanged.
 
 Fresh and reused installs apply the same home environment metadata. Reused
@@ -86,3 +87,12 @@ erd 0.2.1.0 release is unpacked into a temporary directory and receives the
 upstream `Data.Text.Lazy hiding (elem)` import fix before Cabal installs it.
 This patch is scoped to that release; unexpected source layouts fail setup and
 all temporary source files are removed.
+
+`formal.go` registers TLA+, TLAPS, Allium, and Alloy. TLA+ and Alloy use
+Java launchers, Allium uses host archives, and TLAPS resolves version numbers
+from release asset names because stable tags are timestamps. TLAPS 1.5.0's
+installer embeds its destination and must run at its final path; its path is
+restricted because the upstream installer passes it unquoted to a shell.
+Allium archives must contain only the expected regular executable; validation
+occurs before extraction for both new and cached downloads. TLAPS archives
+also undergo pre-extraction path and entry-type validation and reject links.

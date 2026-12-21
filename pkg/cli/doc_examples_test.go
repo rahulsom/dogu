@@ -128,6 +128,18 @@ var toolDocExamples = []toolDocExample{
 		{command: `dogu --lua 5.4 -- lua -v`, contains: `Lua 5.4`},
 		{command: `dogu --lua 5.4 -- lua -e 'print("hello")'`, contains: `hello`},
 	}},
+	{"tla", []docCommand{
+		{command: `dogu --java 21 --tla 1.8 -- tlc -help`, contains: `TLC`, exitCode: 1},
+	}},
+	{"tlaps", []docCommand{
+		{command: `dogu --tlaps 1.5 -- tlapm --version`, contains: `1.5`},
+	}},
+	{"allium", []docCommand{
+		{command: `dogu --allium 3 -- allium --help`, contains: `usage`},
+	}},
+	{"alloy", []docCommand{
+		{command: `dogu --java 21 --alloy 6.2 -- alloy version`, contains: `6.2`},
+	}},
 	{"asciitosvg", []docCommand{
 		{command: `dogu --go 1.24 -- dogu --prerelease --asciitosvg 0 -- a2s -h`, contains: `usage`},
 	}},
@@ -302,13 +314,17 @@ func TestToolExampleIntegrations(t *testing.T) {
 			continue
 		}
 		t.Run(example.tool, func(t *testing.T) {
+			if example.tool == "tlaps" && (runtime.GOOS != "linux" || runtime.GOARCH != "amd64") {
+				t.Skip("TLAPS 1.5 example requires Linux x86-64")
+			}
 			work := t.TempDir()
 			for i, command := range example.commands {
 				t.Run(fmt.Sprintf("command-%d", i+1), func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 					defer cancel()
 					cmd := exec.CommandContext(ctx, "sh", "-c", command.command)
-					configureExampleProcess(cmd)
+					stopFallback := configureExampleProcess(cmd)
+					defer stopFallback()
 					cmd.Dir = work
 					cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"), "DOGU_HOME="+home, "DOGU_CONFIGURATION=", "CACHEW_URL="+cachewURL)
 					// Keep source builds practical without overriding an explicit setting.
@@ -316,6 +332,7 @@ func TestToolExampleIntegrations(t *testing.T) {
 						cmd.Env = append(cmd.Env, "MAKEFLAGS=-j2")
 					}
 					out, err := cmd.CombinedOutput()
+					stopFallback()
 					exitCode := 0
 					if err != nil {
 						var exitErr *exec.ExitError

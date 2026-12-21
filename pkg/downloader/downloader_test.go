@@ -3,6 +3,7 @@ package downloader_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -160,5 +161,23 @@ func TestDownload_URLRewriteOnRedirect(t *testing.T) {
 	}
 	if string(content) != string(payload) {
 		t.Errorf("expected content %q, got %q", string(payload), string(content))
+	}
+}
+
+func TestDownloadAndExtractCancellation(t *testing.T) {
+	tempDir := t.TempDir()
+	cacheFile := filepath.Join(tempDir, "cache.tar.gz")
+	if err := os.WriteFile(cacheFile, []byte("not a tar archive"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	targetDir := filepath.Join(tempDir, "target")
+	err := downloader.DownloadAndExtract(ctx, "https://example.test/archive.tar.gz", cacheFile, targetDir)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	if _, err := os.Stat(targetDir); !os.IsNotExist(err) {
+		t.Fatalf("cancelled extraction published target: %v", err)
 	}
 }

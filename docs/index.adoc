@@ -105,6 +105,10 @@ Use `--offline` to require all requested tools to already be installed in
 `$DOGU_HOME`; no release discovery or downloads are performed. `--offline` and
 `--force` cannot be combined.
 
+Extracting an archive containing symbolic links requires a filesystem and
+account permitted to create them. On Windows this may require Developer Mode
+or elevated privileges; installation fails if a required link cannot be made.
+
 [source,bash]
 ----
 dogu --java= -- java --version

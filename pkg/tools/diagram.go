@@ -205,9 +205,9 @@ func (d diagramTool) Install(ctx context.Context, spec, home, mirror string, opt
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), env...)
-		output, e := cmd.CombinedOutput()
+		_, e := runToolCommand(ctx, cmd)
 		if e != nil {
-			return fmt.Errorf("%s setup requires %s and its prerequisites: %w\n%s", d.name, name, e, output)
+			return fmt.Errorf("%s setup requires %s and its prerequisites: %w", d.name, name, e)
 		}
 		return nil
 	}

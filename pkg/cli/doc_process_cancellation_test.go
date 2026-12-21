@@ -15,8 +15,9 @@ func TestExampleCancellationKillsDescendants(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "survived")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", `(sleep 1; echo survived > "$1") & echo ready; wait`, "test", marker)
-	configureExampleProcess(cmd)
+	cmd := exec.CommandContext(ctx, "sh", "-c", `sh -c 'trap "" TERM; : > "$1.ready"; sleep 1; echo survived > "$1"' child "$1" </dev/null >/dev/null 2>&1 & while [ ! -f "$1.ready" ]; do sleep 0.01; done; echo ready; wait`, "test", marker)
+	stopFallback := configureExampleProcess(cmd)
+	defer stopFallback()
 	// Cancel only after the child has started, without depending on startup speed.
 	ready, err := cmd.StdoutPipe()
 	if err != nil {
@@ -31,7 +32,9 @@ func TestExampleCancellationKillsDescendants(t *testing.T) {
 	}
 	start := time.Now()
 	cancel()
-	if err := cmd.Wait(); err == nil {
+	err = cmd.Wait()
+	stopFallback()
+	if err == nil {
 		t.Fatal("cancelled command succeeded")
 	}
 	if time.Since(start) > 3*time.Second {

@@ -113,9 +113,9 @@ func (*ClojureTool) Install(ctx context.Context, spec, home, mirror string, opts
 
 	cmd := exec.CommandContext(ctx, "sh", installer, installDir)
 	cmd.Dir = filepath.Dir(installer)
-	output, err := cmd.CombinedOutput()
+	_, err = runToolCommand(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("Clojure CLI setup failed: %w\n%s", err, output)
+		return nil, fmt.Errorf("Clojure CLI setup failed: %w", err)
 	}
 	if err := prepareClojureLaunchers(installDir); err != nil {
 		return nil, err
@@ -359,10 +359,7 @@ func (j *JavaTool) Install(ctx context.Context, versionSpec string, doguHome str
 
 func parseJavaSpec(spec string) (version string, distribution string) {
 	lower := strings.ToLower(spec)
-	for _, vendor := range []string{
-		"temurin", "microsoft", "corretto", "openlogic", "sap_machine", "dragonwell",
-		"liberica", "graalvm", "jetbrains", "semeru", "bisheng", "oracle", "zulu", "tem",
-	} {
+	for _, vendor := range javaDistributionNames {
 		suffix := "-" + vendor
 		if strings.HasSuffix(lower, suffix) {
 			version = spec[:len(spec)-len(suffix)]

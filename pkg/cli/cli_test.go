@@ -6,8 +6,26 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/dogu-dev/dogu/pkg/cli"
 )
+
+func TestInterruptedErrorExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		signal os.Signal
+		want   int
+	}{
+		{os.Interrupt, 130},
+		{syscall.SIGTERM, 143},
+	} {
+		err := &cli.InterruptedError{Signal: tc.signal}
+		if got := err.ExitCode(); got != tc.want {
+			t.Errorf("%s exit code = %d, want %d", tc.signal, got, tc.want)
+		}
+	}
+}
 
 func TestCLIHelpAndToolsList(t *testing.T) {
 	tempDir := t.TempDir()
@@ -64,13 +82,13 @@ func TestCLIHelpAndToolsList(t *testing.T) {
 		t.Errorf("expected self-update in --help output, got: %s", output)
 	}
 
-	for _, eco := range []string{"Java / JVM", "Build tools", "JavaScript", "Python", "Other languages", "Diagramming tools"} {
+	for _, eco := range []string{"Java / JVM", "Build tools", "JavaScript", "Python", "Other languages", "Formal methods", "Diagramming tools"} {
 		if !strings.Contains(output, eco) {
 			t.Errorf("expected ecosystem %s in --help output, got: %s", eco, output)
 		}
 	}
 
-	for _, tool := range []string{"java", "node", "maven", "sbt", "gradle", "mill", "bazel", "pants", "ant", "buck2", "npm", "yarn", "pnpm", "bun", "python", "uv", "groovy", "kotlin", "scala", "clojure", "leiningen", "go", "rust", "ghc", "r", "julia", "elm", "ruby", "lua", "asciitosvg", "barby", "rqrcode", "bytefield-svg", "d2", "dbml-renderer", "ditaa", "erd", "gnuplot", "graphviz", "lilypond", "mermaid-cli", "penrose", "plantuml", "jsyntrax", "vega-lite", "vega"} {
+	for _, tool := range []string{"java", "node", "maven", "sbt", "gradle", "mill", "bazel", "pants", "ant", "buck2", "npm", "yarn", "pnpm", "bun", "python", "uv", "groovy", "kotlin", "scala", "clojure", "leiningen", "go", "rust", "ghc", "r", "julia", "elm", "ruby", "lua", "tla", "tlaps", "allium", "alloy", "asciitosvg", "barby", "rqrcode", "bytefield-svg", "d2", "dbml-renderer", "ditaa", "erd", "gnuplot", "graphviz", "lilypond", "mermaid-cli", "penrose", "plantuml", "jsyntrax", "vega-lite", "vega"} {
 		if !strings.Contains(output, tool) {
 			t.Errorf("expected tool %s in supported tools list, got: %s", tool, output)
 		}

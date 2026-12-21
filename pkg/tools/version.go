@@ -21,6 +21,8 @@ var numericPrereleaseRegex = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(
 var prereleaseKeywordRegex = regexp.MustCompile(`(?i)(^|[.-])(rc|alpha|beta|dev|milestone|preview|snapshot|nightly|next|canary|cr|pre)(?:[0-9]|[.-]|$)|[0-9](?:rc|alpha|beta|dev|milestone|preview|snapshot|nightly|next|canary|cr|pre)[0-9]`)
 var milestoneRegex = regexp.MustCompile(`(?i)[-.]m[0-9]+`)
 var pythonPrereleaseRegex = regexp.MustCompile(`(?i)[0-9]+[ab][0-9]+`)
+var javaBuildDistributionRegex = regexp.MustCompile(`^v?[0-9]+(?:\.[0-9]+)*\+[0-9]+-[A-Za-z][A-Za-z0-9_]*$`)
+var javaDistributionNames = []string{"tem", "temurin", "zulu", "microsoft", "corretto", "oracle", "liberica", "openlogic", "sap_machine", "graalvm", "jetbrains", "semeru", "dragonwell", "bisheng"}
 
 // CleanVersion removes common prefixes and distribution suffixes from a version string.
 func CleanVersion(v string) string {
@@ -50,6 +52,14 @@ func MatchVersion(candidateVersion string, versionSpec string) bool {
 		return true
 	}
 
+	if javaBuildDistributionRegex.MatchString(candidateVersion) && !IsRC(versionSpec) {
+		candidateVersionPart, candidateDist := parseJavaSpec(candidateVersion)
+		specVersionPart, specDist := parseJavaSpec(versionSpec)
+		if candidateDist != "" && specDist != "" {
+			return candidateDist == specDist && MatchVersion(candidateVersionPart, specVersionPart)
+		}
+	}
+
 	candClean := CleanVersion(candidateVersion)
 	specClean := CleanVersion(versionSpec)
 
@@ -59,11 +69,31 @@ func MatchVersion(candidateVersion string, versionSpec string) bool {
 		specVersionOnly = specClean[:idx]
 	}
 
-	if candClean == specClean || candClean == specVersionOnly {
+	if candClean == specClean {
 		return true
 	}
-	if prereleaseSpecRegex.MatchString(specClean) {
-		return false
+	javaDistribution := false
+	for _, vendor := range javaDistributionNames {
+		if strings.HasSuffix(strings.ToLower(specClean), "-"+vendor) {
+			javaDistribution = true
+			break
+		}
+	}
+	if javaDistribution {
+		_, requestedDist := parseJavaSpec(specClean)
+		_, candidateDist := parseJavaSpec(candClean)
+		if candidateDist != "" && candidateDist != requestedDist {
+			return false
+		}
+	}
+	if prereleaseSpecRegex.MatchString(specClean) && (!javaDistribution || IsRC(specClean)) {
+		if versionNumRegex.MatchString(specClean[strings.IndexByte(specClean, '-')+1:]) {
+			return false
+		}
+		return strings.HasPrefix(candClean, specClean+".") || strings.HasPrefix(candClean, specClean+"-")
+	}
+	if candClean == specVersionOnly {
+		return true
 	}
 
 	// Check dotted or dashed prefix matching: e.g. "1.1" matches "1.1.0", "3" matches "3.9.6"
@@ -81,11 +111,14 @@ func IsRC(v string) bool {
 	}
 	clean := CleanVersion(v)
 	lower := strings.ToLower(clean)
+	if lower == "rolling" {
+		return true
+	}
 	if goPseudoVersionRegex.MatchString(lower) {
 		return false
 	}
 	// Java distribution names are not prerelease identifiers.
-	for _, vendor := range []string{"tem", "temurin", "zulu", "microsoft", "corretto", "oracle", "liberica", "openlogic", "sap_machine", "graalvm", "jetbrains", "semeru", "dragonwell", "bisheng"} {
+	for _, vendor := range javaDistributionNames {
 		lower = strings.TrimSuffix(lower, "-"+vendor)
 	}
 	if numericPrereleaseRegex.MatchString(lower) {

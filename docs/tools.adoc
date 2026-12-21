@@ -13,4 +13,6 @@ include::tools/python.adoc[]
 
 include::tools/lang.adoc[]
 
+include::tools/formal.adoc[]
+
 include::tools/diagram.adoc[]
