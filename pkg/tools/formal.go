@@ -67,7 +67,7 @@ func (t formalTool) assetFor(release formalRelease, goos, goarch string) string 
 	return ""
 }
 
-func (t formalTool) releases(ctx context.Context, goos, goarch string) ([]formalRelease, error) {
+func (t formalTool) releases(ctx context.Context, goos, goarch, exactVersion string) ([]formalRelease, error) {
 	if !t.supports(goos, goarch) {
 		return nil, fmt.Errorf("%s has no distribution for %s/%s", t.name, goos, goarch)
 	}
@@ -84,9 +84,16 @@ func (t formalTool) releases(ctx context.Context, goos, goarch string) ([]formal
 			return nil, err
 		}
 		for _, release := range entries {
-			if formalReleaseTag.MatchString(release.Tag) && t.assetFor(release, goos, goarch) != "" {
-				releases = append(releases, release)
+			if !formalReleaseTag.MatchString(release.Tag) || t.assetFor(release, goos, goarch) == "" {
+				continue
 			}
+			if exactVersion != "" {
+				if CleanVersion(release.Tag) == exactVersion {
+					return []formalRelease{release}, nil
+				}
+				continue
+			}
+			releases = append(releases, release)
 		}
 		if len(entries) < 100 {
 			return releases, nil
@@ -95,7 +102,7 @@ func (t formalTool) releases(ctx context.Context, goos, goarch string) ([]formal
 }
 
 func (t formalTool) versions(ctx context.Context) ([]string, error) {
-	releases, err := t.releases(ctx, runtime.GOOS, runtime.GOARCH)
+	releases, err := t.releases(ctx, runtime.GOOS, runtime.GOARCH, "")
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +147,11 @@ func (t formalTool) Install(ctx context.Context, spec, home, mirror string, opts
 		return nil, offlineCandidateError(t.name, spec)
 	}
 
-	releases, err := t.releases(ctx, goos, goarch)
+	var exactVersion string
+	if exact {
+		exactVersion = candidateSpec
+	}
+	releases, err := t.releases(ctx, goos, goarch, exactVersion)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", t.name, err)
 	}
@@ -148,7 +159,7 @@ func (t formalTool) Install(ctx context.Context, spec, home, mirror string, opts
 	assets := make(map[string]string)
 	for _, release := range releases {
 		sameVersion := CleanVersion(release.Tag) == candidateSpec
-		if (exact && !sameVersion) || (!opts.IncludePrerelease && release.Prerelease && !sameVersion) {
+		if !opts.IncludePrerelease && release.Prerelease && !sameVersion {
 			continue
 		}
 		tags = append(tags, release.Tag)
@@ -193,6 +204,7 @@ func (t formalTool) Install(ctx context.Context, spec, home, mirror string, opts
 	return installArchiveTool(ctx, ArchiveInstallConfig{
 		ToolName: t.name, VersionSpec: spec, NormalizedVer: version, DownloadURL: download,
 		FileName: asset, DoguHome: home, Opts: opts, FindDirs: t.installDirs,
+		RefreshOnForce: t.name == "tlaps",
 		PostInstall: func(result *InstallResult) error {
 			binary := filepath.Join(result.BinDirs[0], command)
 			info, err := os.Stat(binary)

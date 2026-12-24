@@ -105,7 +105,10 @@ func TestFormalInstall(t *testing.T) {
 
 			var downloads atomic.Int32
 			var badArchive atomic.Bool
+			var refreshArchive atomic.Bool
 			invalidPayload := definitionArchive(t, asset, "README", []byte("missing executable"))
+			refreshed := []byte("updated release executable")
+			refreshedPayload := definitionArchive(t, asset, "distribution/bin/"+command, refreshed)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/mirror/"+tag+"/"+asset {
 					t.Errorf("unexpected download path: %s", r.URL.Path)
@@ -117,21 +120,33 @@ func TestFormalInstall(t *testing.T) {
 					_, _ = w.Write(invalidPayload)
 					return
 				}
+				if refreshArchive.Load() {
+					_, _ = w.Write(refreshedPayload)
+					return
+				}
 				_, _ = w.Write(payload)
 			}))
 			defer server.Close()
 			original := http.DefaultTransport
+			var laterPageRequests int
 			http.DefaultTransport = definitionTransport(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Host {
 				case "api.github.com":
 					if r.URL.Path != "/repos/"+tool.repo+"/releases" {
 						return nil, fmt.Errorf("unexpected release endpoint: %s", r.URL)
 					}
+					if tool.name == "tlaps" && r.URL.Query().Get("page") == "2" {
+						laterPageRequests++
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("[]")), Request: r}, nil
+					}
 					index := fmt.Sprintf(`[
 						{"tag_name":"v9.0.0","assets":[{"name":"source.tar.gz"}]},
 						{"tag_name":"rolling","prerelease":true,"assets":[{"name":%q}]},
 						{"tag_name":%q,"prerelease":%t,"assets":[{"name":%q}]}
 					]`, asset, tag, tool.name == "tlaps", asset)
+					if tool.name == "tlaps" {
+						index = strings.TrimSuffix(index, "]") + strings.Repeat(",{}", 97) + "]"
+					}
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(index)), Request: r}, nil
 				case strings.TrimPrefix(server.URL, "http://"):
 					return original.RoundTrip(r)
@@ -148,16 +163,23 @@ func TestFormalInstall(t *testing.T) {
 			home := t.TempDir()
 			mirror := server.URL + "/mirror"
 			if tool.name == "tlaps" {
+				if laterPageRequests != 1 {
+					t.Fatalf("list-versions requested page 2 %d times, want 1", laterPageRequests)
+				}
 				if _, err := tool.Install(t.Context(), "", home, mirror, InstallOptions{}); err == nil {
 					t.Fatal("selected a prerelease without an opt-in")
 				}
 			}
+			laterPagesBeforeInstall := laterPageRequests
 			fresh, err := tool.Install(t.Context(), spec, home, mirror, InstallOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if fresh.NormalizedVer != version || downloads.Load() != 1 {
 				t.Fatalf("fresh install = %+v, downloads = %d", fresh, downloads.Load())
+			}
+			if laterPageRequests != laterPagesBeforeInstall {
+				t.Fatal("exact install requested another page after finding the release")
 			}
 			reused, err := tool.Install(t.Context(), spec, home, "", InstallOptions{Offline: true})
 			if err != nil || !reflect.DeepEqual(fresh, reused) {
@@ -177,12 +199,20 @@ func TestFormalInstall(t *testing.T) {
 			if err := os.WriteFile(installed, []byte("changed"), 0755); err != nil {
 				t.Fatal(err)
 			}
+			want := initial
+			if tool.name == "tlaps" {
+				refreshArchive.Store(true)
+				want = refreshed
+			}
 			if _, err := tool.Install(t.Context(), spec, home, mirror, InstallOptions{Force: true}); err != nil {
 				t.Fatal(err)
 			}
 			restored, err := os.ReadFile(installed)
-			if err != nil || !bytes.Equal(initial, restored) {
-				t.Fatalf("force did not restore %s: %q, %v", command, restored, err)
+			if err != nil || !bytes.Equal(want, restored) {
+				t.Fatalf("forced install of %s = %q, %v, want %q", command, restored, err, want)
+			}
+			if tool.name == "tlaps" && downloads.Load() != 2 {
+				t.Fatalf("rolling archive downloaded %d times, want 2", downloads.Load())
 			}
 
 			if tool.name == "allium" {

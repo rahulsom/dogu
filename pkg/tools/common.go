@@ -76,6 +76,7 @@ type ArchiveInstallConfig struct {
 	FileName         string
 	DoguHome         string
 	Opts             InstallOptions
+	RefreshOnForce   bool // Redownload archives for releases that can change in place.
 	ExtraHomeEnv     []string
 	ExtraEnv         map[string]string
 	FindDirs         func(installDir string) (homeDir string, binDirs []string)
@@ -107,6 +108,11 @@ func installArchiveTool(ctx context.Context, cfg ArchiveInstallConfig) (*Install
 	defer os.RemoveAll(stage)
 	if err := os.Chmod(stage, 0755); err != nil {
 		return nil, err
+	}
+	if cfg.Opts.Force && cfg.RefreshOnForce {
+		if err := os.Remove(cacheFile); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("invalidate %s archive cache: %w", cfg.ToolName, err)
+		}
 	}
 
 	if err := downloader.DownloadAndExtract(ctx, cfg.DownloadURL, cacheFile, stage, downloader.WithRewriteRule(cfg.Opts.RewriteRules)); err != nil {

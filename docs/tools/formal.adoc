@@ -57,5 +57,6 @@ and exposes `tlapm` on Linux (x86-64 and ARM64) and Apple Silicon macOS.
 Select `1.6.0-pre` explicitly, or use `--prerelease --tlaps=` to discover the
 latest available prerelease. Upstream may update the rolling archive while
 keeping the same version string.
+Use `--force --tlaps 1.6.0-pre` to download and install a fresh copy.
 
 include::../../build/docs-examples/tlaps.adoc[]

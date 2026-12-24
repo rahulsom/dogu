@@ -3,13 +3,58 @@
 package cli_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/dogu-dev/dogu/pkg/cli"
 )
+
+func TestWindowsBatchLaunchers(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "dogu home & tools")
+	t.Setenv("DOGU_HOME", home)
+	t.Setenv("DOGU_CONFIGURATION", "")
+	for _, tc := range []struct {
+		tool, script, command string
+	}{
+		{"tla", "tlc.bat", "tlc"},
+		{"alloy", "alloy.bat", "alloy.bat"},
+		{"apalache", "bin/apalache-mc.cmd", "apalache-mc"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			script := filepath.Join(home, "candidates", tc.tool, "1.2.3", filepath.FromSlash(tc.script))
+			if err := os.MkdirAll(filepath.Dir(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			const launcher = "@echo off\r\n> \"%~dp0result.txt\" echo %*\r\nexit /b 23\r\n"
+			if err := os.WriteFile(script, []byte(launcher), 0644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--offline", "--" + tc.tool, "1.2.3", "--", tc.command}
+			err := cli.Run(append(args, "a b & (c) | <d> ^ !", "", "tail"))
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 23 {
+				t.Fatalf("expected exit status 23, got %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(filepath.Dir(script), "result.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := `"a b & (c) | <d> ^ !" "" "tail"`; strings.TrimSpace(string(got)) != want {
+				t.Fatalf("batch received %q, want %q", got, want)
+			}
+			for _, unsupported := range []string{`double"quote`, "%PATH%", "line\nbreak"} {
+				if err := cli.Run(append(args, unsupported)); err == nil || !strings.Contains(err.Error(), "batch argument 1") {
+					t.Errorf("expected rejected batch argument, got %v", err)
+				}
+			}
+		})
+	}
+}
 
 func TestWindowsIntegration(t *testing.T) {
 	if os.Getenv("DOGU_INTEGRATION") != "1" {

@@ -66,6 +66,9 @@ Run any command prefixed with `dogu` and the desired tool or CLI flags:
 dogu [-v|--verbose] [--force] [--offline] [tools...] -- <command> [args...]
 ----
 
+On Windows, batch commands (`.bat` and `.cmd`) require paths and arguments
+without double quotes, percent signs, or line breaks.
+
 To update `dogu` itself to the latest released version:
 
 [source,bash]

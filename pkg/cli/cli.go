@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -288,7 +287,10 @@ func RunWithConfig(args []string, cfg *config.Config) error {
 	resolvedCmdName := resolveExecutable(cmdName, updatedEnv)
 	log.Debug("Resolved executable", "cmd", cmdName, "resolvedPath", resolvedCmdName)
 
-	cmd := exec.Command(resolvedCmdName, cmdFlags...)
+	cmd, err := commandForExecution(resolvedCmdName, cmdFlags)
+	if err != nil {
+		return err
+	}
 	cmd.Env = updatedEnv
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -333,7 +335,8 @@ func resolveExecutable(cmdName string, envSlice []string) string {
 	dirs := filepath.SplitList(pathVal)
 	for _, dir := range dirs {
 		target := filepath.Join(dir, cmdName)
-		if fi, err := os.Stat(target); err == nil && !fi.IsDir() && isExecutable(fi) {
+		if fi, err := os.Stat(target); err == nil && !fi.IsDir() &&
+			(isExecutable(fi) || (os.PathSeparator == '\\' && isWindowsCommand(target))) {
 			return target
 		}
 		if os.PathSeparator == '\\' {
@@ -347,6 +350,15 @@ func resolveExecutable(cmdName string, envSlice []string) string {
 	}
 
 	return cmdName
+}
+
+func isWindowsCommand(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".exe", ".cmd", ".bat":
+		return true
+	default:
+		return false
+	}
 }
 
 func isExecutable(fi os.FileInfo) bool {
