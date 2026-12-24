@@ -41,6 +41,11 @@ func ListVersions(ctx context.Context, name, mirror string) ([]string, error) {
 }
 
 func listVersions(ctx context.Context, name, mirror string) ([]string, error) {
+	for _, tool := range formalTools {
+		if tool.name == name {
+			return tool.versions(ctx)
+		}
+	}
 	if d, ok := diagramDefinition(name); ok {
 		return d.versions(ctx, mirror)
 	}

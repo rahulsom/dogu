@@ -30,6 +30,10 @@ func TestAllToolsReuseMajorAndLatest(t *testing.T) {
 			if runtime.GOOS == "windows" && (name == "clojure" || name == "rust" || name == "ghc" || name == "r" || name == "ruby" || name == "lua") {
 				t.Skip("Unix-only provider")
 			}
+			tool, _ := Get(name)
+			if formal, ok := tool.(formalTool); ok && !formal.supports(runtime.GOOS, runtime.GOARCH) {
+				t.Skip("no formal methods distribution for this platform")
+			}
 			home := t.TempDir()
 			for _, version := range []string{"1", "1.2.3", "1.10.0", "2.0.0", "3.0.0-rc1"} {
 				dir := filepath.Join(home, "candidates", name, version)
@@ -45,7 +49,6 @@ func TestAllToolsReuseMajorAndLatest(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(home, "candidates", name, "9.0.0"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			tool, _ := Get(name)
 			for _, tc := range []struct {
 				spec       string
 				prerelease bool

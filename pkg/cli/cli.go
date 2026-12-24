@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -94,6 +93,7 @@ func PrintUsage(out *os.File) {
 		{"Python", "python, uv"},
 		{"Other languages", "go, rust, ghc, r, julia, elm, ruby, lua"},
 		{"Diagramming tools", "asciitosvg, barby, rqrcode, bytefield-svg, d2, dbml-renderer\n                    ditaa, erd, gnuplot, graphviz, lilypond, mermaid-cli\n                    penrose, plantuml, jsyntrax, vega-lite, vega"},
+		{"Formal methods tools", "tla, allium, alloy, lean, quint, apalache, tlaps"},
 	} {
 		sb.WriteString(fmt.Sprintf("  %-18s%s\n", ecosystem.name, ecosystem.tools))
 	}
@@ -287,7 +287,10 @@ func RunWithConfig(args []string, cfg *config.Config) error {
 	resolvedCmdName := resolveExecutable(cmdName, updatedEnv)
 	log.Debug("Resolved executable", "cmd", cmdName, "resolvedPath", resolvedCmdName)
 
-	cmd := exec.Command(resolvedCmdName, cmdFlags...)
+	cmd, err := commandForExecution(resolvedCmdName, cmdFlags)
+	if err != nil {
+		return err
+	}
 	cmd.Env = updatedEnv
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -332,7 +335,8 @@ func resolveExecutable(cmdName string, envSlice []string) string {
 	dirs := filepath.SplitList(pathVal)
 	for _, dir := range dirs {
 		target := filepath.Join(dir, cmdName)
-		if fi, err := os.Stat(target); err == nil && !fi.IsDir() && isExecutable(fi) {
+		if fi, err := os.Stat(target); err == nil && !fi.IsDir() &&
+			(isExecutable(fi) || (os.PathSeparator == '\\' && isWindowsCommand(target))) {
 			return target
 		}
 		if os.PathSeparator == '\\' {
@@ -346,6 +350,15 @@ func resolveExecutable(cmdName string, envSlice []string) string {
 	}
 
 	return cmdName
+}
+
+func isWindowsCommand(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".exe", ".cmd", ".bat":
+		return true
+	default:
+		return false
+	}
 }
 
 func isExecutable(fi os.FileInfo) bool {

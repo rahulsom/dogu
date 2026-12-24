@@ -91,3 +91,33 @@ var (
 		platform: platformMapping{linux: "linux", darwin: "mac", windows: "windows"},
 	}
 )
+
+// Formal methods providers use the same naming templates, but resolve against
+// release assets so versions without a distribution for this host are skipped.
+var formalTools = []formalTool{
+	{repo: "tlaplus/tlaplus", command: "tlc", toolDefinition: toolDefinition{
+		name: "tla", asset: "tla2tools.jar", binary: "tla2tools.jar",
+	}},
+	{repo: "juxt/allium-tools", command: "allium", toolDefinition: toolDefinition{
+		name: "allium", asset: "allium-{arch}-{os}.{ext}", extension: "tar.gz", windowsExtension: "zip",
+		platform: platformMapping{arch: "x86_64", arm64: "aarch64", linux: "unknown-linux-gnu", darwin: "apple-darwin", windows: "pc-windows-msvc"},
+	}},
+	{repo: "AlloyTools/org.alloytools.alloy", command: "alloy", toolDefinition: toolDefinition{
+		name: "alloy", asset: "org.alloytools.alloy.dist.jar", binary: "org.alloytools.alloy.dist.jar",
+	}},
+	{repo: "leanprover/lean4", command: "lean", toolDefinition: toolDefinition{
+		name: "lean", asset: "lean-{version}-{os}{arch}.{ext}", extension: "tar.zst", windowsExtension: "zip",
+		platform: platformMapping{arm64: "_aarch64", linux: "linux", darwin: "darwin", windows: "windows"},
+	}},
+	{repo: "quint-co/quint", command: "quint", toolDefinition: toolDefinition{
+		name: "quint", asset: "quint-{os}-{arch}{suffix}", binary: "quint", windowsSuffix: ".exe",
+		platform: platformMapping{arch: "amd64", arm64: "arm64", linux: "linux", darwin: "macos", windows: "pc"},
+	}},
+	{repo: "apalache-mc/apalache", command: "apalache-mc", toolDefinition: toolDefinition{
+		name: "apalache", asset: "apalache.{ext}", extension: "tgz", windowsExtension: "zip",
+	}},
+	{repo: "tlaplus/tlapm", command: "tlapm", toolDefinition: toolDefinition{
+		name: "tlaps", asset: "tlapm-{version}-{arch}-{os}.tar.gz",
+		platform: platformMapping{arch: "x86_64", arm64: "aarch64", linux: "linux-gnu", darwin: "darwin"},
+	}},
+}

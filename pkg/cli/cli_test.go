@@ -70,7 +70,7 @@ func TestCLIHelpAndToolsList(t *testing.T) {
 		}
 	}
 
-	for _, tool := range []string{"java", "node", "maven", "sbt", "gradle", "mill", "bazel", "pants", "ant", "buck2", "npm", "yarn", "pnpm", "bun", "python", "uv", "groovy", "kotlin", "scala", "clojure", "leiningen", "go", "rust", "ghc", "r", "julia", "elm", "ruby", "lua", "asciitosvg", "barby", "rqrcode", "bytefield-svg", "d2", "dbml-renderer", "ditaa", "erd", "gnuplot", "graphviz", "lilypond", "mermaid-cli", "penrose", "plantuml", "jsyntrax", "vega-lite", "vega"} {
+	for _, tool := range []string{"java", "node", "maven", "sbt", "gradle", "mill", "bazel", "pants", "ant", "buck2", "npm", "yarn", "pnpm", "bun", "python", "uv", "groovy", "kotlin", "scala", "clojure", "leiningen", "go", "rust", "ghc", "r", "julia", "elm", "ruby", "lua", "asciitosvg", "barby", "rqrcode", "bytefield-svg", "d2", "dbml-renderer", "ditaa", "erd", "gnuplot", "graphviz", "lilypond", "mermaid-cli", "penrose", "plantuml", "jsyntrax", "vega-lite", "vega", "tla", "allium", "alloy", "lean", "quint", "apalache", "tlaps"} {
 		if !strings.Contains(output, tool) {
 			t.Errorf("expected tool %s in supported tools list, got: %s", tool, output)
 		}

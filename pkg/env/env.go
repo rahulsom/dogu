@@ -58,6 +58,9 @@ func BuildEnvMap(currentEnv []string, binPaths []string, extraEnv map[string]str
 	for _, e := range currentEnv {
 		parts := strings.SplitN(e, "=", 2)
 		if len(parts) == 2 {
+			if os.PathSeparator == '\\' && strings.EqualFold(parts[0], "PATH") {
+				parts[0] = "PATH"
+			}
 			envMap[parts[0]] = parts[1]
 		}
 	}
