@@ -732,8 +732,17 @@ func extractTarZstd(archive, dest string) error {
 }
 
 func extractTar(r io.Reader, dest string) error {
-	tr := tar.NewReader(r)
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 
+	tr := tar.NewReader(r)
+	var symlinks []string
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
@@ -743,21 +752,21 @@ func extractTar(r io.Reader, dest string) error {
 			return err
 		}
 
-		target, err := sanitizeExtractPath(dest, header.Name)
-		if err != nil {
-			return err
+		target := filepath.FromSlash(header.Name)
+		if !filepath.IsLocal(target) {
+			return fmt.Errorf("illegal file path in archive: %s", header.Name)
 		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0755); err != nil {
+			if err := root.MkdirAll(target, 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode())
+			out, err := root.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode())
 			if err != nil {
 				return err
 			}
@@ -768,45 +777,63 @@ func extractTar(r io.Reader, dest string) error {
 			if err := out.Close(); err != nil {
 				return err
 			}
-			// Source distributions rely on modification times to avoid
-			// rebuilding generated files with bootstrap tools.
+			// Preserve timestamps used by source builds.
 			if !header.ModTime.IsZero() {
-				if err := os.Chtimes(target, header.ModTime, header.ModTime); err != nil {
+				if err := root.Chtimes(target, header.ModTime, header.ModTime); err != nil {
 					return err
 				}
 			}
 		case tar.TypeLink:
-			// Hard-link names are relative to the archive root, not the link's
-			// directory. Root confines both paths, including symlinked parents.
-			root, err := os.OpenRoot(dest)
-			if err != nil {
-				return err
-			}
-			info, err := root.Lstat(header.Linkname)
-			if err == nil && !info.Mode().IsRegular() {
-				err = fmt.Errorf("hard link source is not a regular file: %s", header.Linkname)
-			}
-			if err == nil {
-				err = root.MkdirAll(filepath.Dir(header.Name), 0755)
-			}
-			if err == nil {
-				err = root.Link(header.Linkname, header.Name)
-			}
-			root.Close()
-			if err != nil {
+			if err := extractTarHardLink(root, target, filepath.FromSlash(header.Linkname)); err != nil {
 				return fmt.Errorf("extract hard link %s: %w", header.Name, err)
 			}
 		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			link := filepath.FromSlash(header.Linkname)
+			if link == "" || os.IsPathSeparator(link[0]) || filepath.VolumeName(link) != "" ||
+				!filepath.IsLocal(filepath.Join(filepath.Dir(target), link)) {
+				return fmt.Errorf("illegal symlink target in archive: %s -> %s", header.Name, header.Linkname)
+			}
+			if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
 			}
-			os.Remove(target)
-			if err := os.Symlink(header.Linkname, target); err != nil {
-				// Ignore symlink errors
+			if err := root.Remove(target); err != nil && !os.IsNotExist(err) {
+				return err
 			}
+			if err := root.Symlink(link, target); err != nil {
+				// Windows hosts without symlink privileges can still use
+				// archives whose symlinks are optional.
+				if os.PathSeparator == '\\' {
+					continue
+				}
+				return err
+			}
+			symlinks = append(symlinks, target)
+		}
+	}
+
+	// Check the completed link graph, including forward references. Root
+	// rejects transitive escapes when resolving the links as well as writes.
+	for _, link := range symlinks {
+		if _, err := root.Stat(link); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("resolve archive symlink %s: %w", link, err)
 		}
 	}
 	return nil
+}
+
+func extractTarHardLink(root *os.Root, target, source string) error {
+	// Hard-link names are relative to the archive root.
+	info, err := root.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("hard link source is not a regular file: %s", source)
+	}
+	if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		return err
+	}
+	return root.Link(source, target)
 }
 
 func ExtractZip(archive string, dest string) error {

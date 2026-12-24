@@ -56,6 +56,30 @@ func TestWindowsBatchLaunchers(t *testing.T) {
 	}
 }
 
+func TestWindowsBatchLookup(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	t.Setenv("DOGU_HOME", filepath.Join(work, "dogu-home"))
+	t.Setenv("DOGU_CONFIGURATION", "")
+	t.Setenv("GODEBUG", "execerrdot=1")
+	t.Setenv("PATHEXT", ".EXE;.BAT;.CMD")
+	t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
+	if err := os.WriteFile("local-tool.bat", []byte("@exit /b 23\r\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := cli.Run([]string{"--offline", "--", `.\local-tool`})
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 23 {
+		t.Fatalf("explicit suffixless batch path returned %v", err)
+	}
+
+	// A relative PATH entry is subject to exec.LookPath's ErrDot check.
+	t.Setenv("PATH", ".")
+	if err := cli.Run([]string{"--offline", "--", "local-tool.bat"}); !errors.Is(err, exec.ErrDot) {
+		t.Fatalf("implicit batch lookup returned %v, want ErrDot", err)
+	}
+}
+
 func TestWindowsIntegration(t *testing.T) {
 	if os.Getenv("DOGU_INTEGRATION") != "1" {
 		t.Skip("set DOGU_INTEGRATION=1 to download live Go and Maven releases")

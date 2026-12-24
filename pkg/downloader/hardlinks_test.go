@@ -26,11 +26,19 @@ func TestExtractTarHardLinks(t *testing.T) {
 			}
 			var archive bytes.Buffer
 			tw := tar.NewWriter(&archive)
-			for _, h := range []*tar.Header{
+			headers := []*tar.Header{
 				{Name: "source/redhat/spec.in", Typeflag: tar.TypeReg, Mode: 0644, Size: 4},
-				{Name: "source/escape", Typeflag: tar.TypeSymlink, Linkname: outside},
-				{Name: "source/redhat/alias.in", Typeflag: tar.TypeLink, Linkname: tc.link},
-			} {
+			}
+			if tc.name == "symlinked source" {
+				if err := os.MkdirAll(filepath.Join(dest, "source"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(dest, "source", "escape")); err != nil {
+					t.Skipf("cannot create a symlink: %v", err)
+				}
+			}
+			headers = append(headers, &tar.Header{Name: "source/redhat/alias.in", Typeflag: tar.TypeLink, Linkname: tc.link})
+			for _, h := range headers {
 				if err := tw.WriteHeader(h); err != nil {
 					t.Fatal(err)
 				}

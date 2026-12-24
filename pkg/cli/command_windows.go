@@ -11,10 +11,14 @@ import (
 )
 
 func commandForExecution(path string, args []string) (*exec.Cmd, error) {
-	switch strings.ToLower(filepath.Ext(path)) {
+	resolved, err := exec.LookPath(path)
+	if err != nil {
+		return nil, err
+	}
+	switch strings.ToLower(filepath.Ext(resolved)) {
 	case ".bat", ".cmd":
 	default:
-		return exec.Command(path, args...), nil
+		return exec.Command(resolved, args...), nil
 	}
 
 	// cmd uses its own quoting rules instead of the Windows argv convention.
@@ -22,7 +26,7 @@ func commandForExecution(path string, args []string) (*exec.Cmd, error) {
 	// Disable AutoRun and delayed expansion, and reject values that cannot
 	// be forwarded safely through this quoted command line.
 	quoted := make([]string, 0, len(args)+1)
-	for i, value := range append([]string{path}, args...) {
+	for i, value := range append([]string{resolved}, args...) {
 		if strings.ContainsAny(value, "\"%\r\n\x00") {
 			if i == 0 {
 				return nil, fmt.Errorf("Windows batch file path contains an unsupported character")
