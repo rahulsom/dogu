@@ -182,6 +182,27 @@ var toolDocExamples = []toolDocExample{
 	{"vega", []docCommand{
 		{command: `dogu --node 22 -- dogu --vega 5 -- vg2svg --help`, contains: `usage`},
 	}},
+	{"tla", []docCommand{
+		{command: `dogu --java 21 --tla 1.8 -- tlc -help`, contains: `TLC`, exitCode: 1},
+	}},
+	{"allium", []docCommand{
+		{command: `dogu --allium 3 -- allium --help`, contains: `usage`},
+	}},
+	{"alloy", []docCommand{
+		{command: `dogu --java 21 --alloy 6.2 -- alloy version`, contains: `6.2`},
+	}},
+	{"lean", []docCommand{
+		{command: `dogu --lean 4.37 -- lean --version`, contains: `lean`},
+	}},
+	{"quint", []docCommand{
+		{command: `dogu --quint 0.35 -- quint --version`, contains: `0.35`},
+	}},
+	{"apalache", []docCommand{
+		{command: `dogu --java 25 --apalache 0.63 -- apalache-mc version`, contains: `0.63`},
+	}},
+	{"tlaps", []docCommand{
+		{command: `dogu --tlaps 1.6.0-pre -- tlapm --help`, contains: `usage: tlapm`},
+	}},
 }
 
 func renderToolExample(example toolDocExample) string {
@@ -302,6 +323,9 @@ func TestToolExampleIntegrations(t *testing.T) {
 			continue
 		}
 		t.Run(example.tool, func(t *testing.T) {
+			if example.tool == "tlaps" && runtime.GOOS == "darwin" && runtime.GOARCH != "arm64" {
+				t.Skip("TLAPS archive requires Apple Silicon on macOS")
+			}
 			work := t.TempDir()
 			for i, command := range example.commands {
 				t.Run(fmt.Sprintf("command-%d", i+1), func(t *testing.T) {

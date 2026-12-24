@@ -94,6 +94,7 @@ func PrintUsage(out *os.File) {
 		{"Python", "python, uv"},
 		{"Other languages", "go, rust, ghc, r, julia, elm, ruby, lua"},
 		{"Diagramming tools", "asciitosvg, barby, rqrcode, bytefield-svg, d2, dbml-renderer\n                    ditaa, erd, gnuplot, graphviz, lilypond, mermaid-cli\n                    penrose, plantuml, jsyntrax, vega-lite, vega"},
+		{"Formal methods tools", "tla, allium, alloy, lean, quint, apalache, tlaps"},
 	} {
 		sb.WriteString(fmt.Sprintf("  %-18s%s\n", ecosystem.name, ecosystem.tools))
 	}

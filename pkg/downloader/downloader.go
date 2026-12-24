@@ -611,6 +611,8 @@ func DownloadAndExtract(ctx context.Context, downloadURL string, cacheFile strin
 		return ExtractTarGz(cacheFile, targetDir)
 	} else if strings.HasSuffix(lowerCache, ".tar.xz") || strings.HasSuffix(lowerURL, ".tar.xz") {
 		return ExtractTarXz(cacheFile, targetDir)
+	} else if strings.HasSuffix(lowerCache, ".tar.zst") || strings.HasSuffix(lowerURL, ".tar.zst") {
+		return extractTarZstd(cacheFile, targetDir)
 	} else {
 		return ExtractTarGz(cacheFile, targetDir)
 	}
@@ -712,6 +714,21 @@ func ExtractTarXz(archive string, dest string) error {
 	}
 
 	return extractTar(xzr, dest)
+}
+
+func extractTarZstd(archive, dest string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	reader, err := zstd.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	return extractTar(reader, dest)
 }
 
 func extractTar(r io.Reader, dest string) error {

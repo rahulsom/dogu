@@ -86,3 +86,9 @@ erd 0.2.1.0 release is unpacked into a temporary directory and receives the
 upstream `Data.Text.Lazy hiding (elem)` import fix before Cabal installs it.
 This patch is scoped to that release; unexpected source layouts fail setup and
 all temporary source files are removed.
+
+`formal.go` installs the TLA+, Allium, Alloy, Lean, Quint, Apalache, and
+TLAPS distributions described in `catalog.go`. GitHub release assets drive
+both discovery and host selection. The shared installers publish the selected
+binary or archive only after launcher setup succeeds. Lean uses Zstandard
+tarballs on Linux and macOS. TLAPS uses relocatable release archives.

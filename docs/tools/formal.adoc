@@ -1,0 +1,61 @@
+== Formal methods tools
+
+Use `dogu list-versions <tool>` to see releases with an installable asset for
+your platform. Version prefixes, offline reuse, download mirrors, and URL
+rewrites work as for other dogu tools. GitHub supplies the release metadata.
+
+=== TLA+
+
+`--tla` installs the link:https://github.com/tlaplus/tlaplus/releases[TLA+ tools JAR]
+and provides `tlc`, `sany`, and `pcal` for model checking, parsing, and PlusCal
+translation. The launchers require Java 11 or newer.
+
+include::../../build/docs-examples/tla.adoc[]
+
+=== Allium
+
+`--allium` installs the link:https://github.com/juxt/allium-tools/releases[Allium CLI]
+on Linux and macOS (x86-64 and ARM64) and Windows (x86-64).
+
+include::../../build/docs-examples/allium.adoc[]
+
+=== Alloy
+
+`--alloy` installs the link:https://github.com/AlloyTools/org.alloytools.alloy/releases[Alloy distribution JAR]
+and provides the `alloy` launcher. Use Java 17 or newer.
+
+include::../../build/docs-examples/alloy.adoc[]
+
+=== Lean
+
+`--lean` installs a link:https://github.com/leanprover/lean4/releases[Lean 4 toolchain],
+including `lean` and `lake`, on Linux and macOS (x86-64 and ARM64) and
+Windows (x86-64).
+
+include::../../build/docs-examples/lean.adoc[]
+
+=== Quint
+
+`--quint` installs the link:https://github.com/quint-co/quint/releases[standalone Quint CLI]
+on Linux and macOS (x86-64 and ARM64) and Windows (x86-64).
+Quint's Apalache-backed verification requires Java 21 or newer.
+
+include::../../build/docs-examples/quint.adoc[]
+
+=== Apalache
+
+`--apalache` installs the link:https://github.com/apalache-mc/apalache/releases[prebuilt package]
+and exposes `apalache-mc`. Current releases require Java 21 or newer.
+The project recommends Java 25.
+
+include::../../build/docs-examples/apalache.adoc[]
+
+=== TLAPS
+
+`--tlaps` installs the link:https://github.com/tlaplus/tlapm/releases[relocatable proof manager]
+and exposes `tlapm` on Linux (x86-64 and ARM64) and Apple Silicon macOS.
+Select `1.6.0-pre` explicitly, or use `--prerelease --tlaps=` to discover the
+latest available prerelease. Upstream may update the rolling archive while
+keeping the same version string.
+
+include::../../build/docs-examples/tlaps.adoc[]
